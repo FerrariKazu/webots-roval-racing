@@ -1,0 +1,15 @@
+# Webots user state
+*.wbproj
+.*.wbproj
+.*.wbt
+*.wbo~
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+# temp / editor
+*.tmp
+*.log
+.DS_Store
+.vscode/
+.idea/
