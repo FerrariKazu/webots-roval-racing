@@ -1,0 +1,83 @@
+#VRML_SIM R2023b utf8
+# template language: javascript
+# Spawnable track hazards used live by the Race Director.
+#   hazardType "oil_slick" : flat, glossy, ultra-low-friction disc (contactMaterial "oil_slick")
+#   hazardType "debris"    : movable foam-cone chicane across the racing line (contactMaterial "foam")
+# Self-contained procedural geometry, no external assets.
+
+PROTO TrackHazard [
+  field SFVec3f    translation  0 0 0
+  field SFRotation rotation     0 0 1 0
+  field SFString   hazardType   "oil_slick"
+  field SFFloat    radius       4.5
+  field SFInt32    coneCount    5
+  field SFFloat    coneSpacing  1.5
+]
+{
+  Pose {
+    translation IS translation
+    rotation IS rotation
+    children [
+      %< if (fields.hazardType.value === "oil_slick") { >%
+      Solid {
+        translation 0 0 0.011
+        name "oil_slick"
+        contactMaterial "oil_slick"
+        children [
+          Pose {
+            rotation 1 0 0 1.5708
+            children [
+              Shape {
+                appearance PBRAppearance { baseColor 0.02 0.02 0.03 roughness 0.04 metalness 0.7 }
+                geometry Cylinder { height 0.02 radius IS radius subdivision 48 }
+              }
+            ]
+          }
+        ]
+        boundingObject Pose {
+          rotation 1 0 0 1.5708
+          children [ Cylinder { height 0.02 radius IS radius subdivision 48 } ]
+        }
+      }
+      %< } else { >%
+      %< const n = fields.coneCount.value; >%
+      %< const sp = fields.coneSpacing.value; >%
+      %< for (let i = 0; i < n; ++i) { >%
+      %< const cy = ((i - (n - 1) / 2) * sp).toFixed(3); >%
+      %< const cx = (i % 2 === 0 ? 0.8 : -0.8).toFixed(3); >%
+      Solid {
+        translation %<= cx >% %<= cy >% 0.25
+        name "cone_%<= i >%"
+        contactMaterial "foam"
+        children [
+          Pose {
+            rotation 1 0 0 1.5708
+            children [
+              Shape {
+                appearance PBRAppearance { baseColor 1 0.35 0.0 roughness 0.6 }
+                geometry Cone { bottomRadius 0.22 height 0.5 subdivision 16 }
+              }
+            ]
+          }
+          Pose {
+            translation 0 0 0.06
+            rotation 1 0 0 1.5708
+            children [
+              Shape {
+                appearance PBRAppearance { baseColor 1 1 1 roughness 0.6 }
+                geometry Cylinder { height 0.06 radius 0.165 subdivision 16 }
+              }
+            ]
+          }
+        ]
+        boundingObject Pose {
+          rotation 1 0 0 1.5708
+          children [ Cylinder { height 0.5 radius 0.16 subdivision 12 } ]
+        }
+        physics Physics { density -1 mass 2.5 }
+      }
+      %< } >%
+      %< } >%
+    ]
+  }
+}
