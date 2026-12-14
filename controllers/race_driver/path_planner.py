@@ -457,6 +457,8 @@ class PathPlanner:
                 if v_allow < v_plan:
                     v_plan = v_allow
         v_t = v_plan * self.p["speed_factor"]
+        if abs(wrap_angle(t.rl_h[idx] - yaw)) > 1.2:
+            v_t = min(v_t, 8.0)
         if ob["v_limit"] is not None:
             v_t = min(v_t, ob["v_limit"])
         if yellow:

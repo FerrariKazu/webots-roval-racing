@@ -151,8 +151,8 @@ class Drivetrain:
             for t in ("fl", "fr"):
                 self.wheel[t].setAvailableTorque(0.0)
             for t in ("rl", "rr"):
-                self.wheel[t].setVelocity(-25.0)
-                self.wheel[t].setAvailableTorque(300.0)
+                self.wheel[t].setVelocity(-18.0)
+                self.wheel[t].setAvailableTorque(850.0)
         else:
             for t in self.tags:
                 self.wheel[t].setAvailableTorque(0.0)
@@ -460,40 +460,53 @@ class RaceDriver:
                     self.noise += 0.08 * (self.rng.uniform(-1, 1) * self.pers["noise"] * 3.0 - self.noise)
                     steer += self.noise * (0.5 + min(1.0, self.speed / 40.0))
 
-                # 3-state recovery machine: RACE -> REVERSE -> ALIGN -> RACE
+                # 3-state recovery machine: RACE -> REVERSE -> ALIGN -> RACE (supports 3-point U-turns)
                 idx = plan["idx"]
                 lat = plan["lat"]
                 hw = plan["hw"]
-                h_err = wrap_angle(self.track.rl_h[idx] - self.yaw)
+                rl_h = self.track.rl_h[idx]
+                h_err = wrap_angle(rl_h - self.yaw)
+                target_h = rl_h - 0.6 * clamp(lat / max(hw, 1.0), -1.0, 1.0)
+                err_rec = wrap_angle(target_h - self.yaw)
                 if self._rec_state == "REVERSE":
                     self._rec_t += self.dt
-                    reverse_ai = True
+                    reverse_ai = self.v_fwd > -5.5
                     thr, brk, boost_want = 0.0, 0.0, False
-                    # Reverse away from the wall / toward track centreline
-                    steer = clamp(-0.45 * math.copysign(1.0, lat if abs(lat) > 0.5 else h_err), -0.45, 0.45)
+                    # In reverse, +steer swings nose right (decreases yaw), so steer opposite to err_rec
+                    steer = clamp(-1.4 * err_rec, -0.48, 0.48)
                     rev_stalled = False
                     if self._rec_anchor is None:
                         self._rec_anchor = (self.pos[0], self.pos[1], t)
-                    elif t - self._rec_anchor[2] >= 1.2:
-                        if math.hypot(self.pos[0] - self._rec_anchor[0], self.pos[1] - self._rec_anchor[1]) < 0.8:
+                    elif t - self._rec_anchor[2] >= 0.7:
+                        if math.hypot(self.pos[0] - self._rec_anchor[0], self.pos[1] - self._rec_anchor[1]) < 0.35:
                             rev_stalled = True
                         self._rec_anchor = (self.pos[0], self.pos[1], t)
-                    if (self._rec_t >= 0.7 and abs(lat) < hw - 2.0) or rev_stalled or self._rec_t >= 2.2:
+                    if (self._rec_t >= 0.6 and abs(h_err) < 1.2 and abs(lat) < hw - 2.0) or rev_stalled or self._rec_t >= 1.8:
                         self._rec_state = "ALIGN"
                         self._rec_t = 0.0
                         self._rec_anchor = None
                 elif self._rec_state == "ALIGN":
                     self._rec_t += self.dt
-                    thr, brk = self._ai_longitudinal(12.0, plan)
+                    v_align = 6.5 if abs(err_rec) > 0.7 else 11.0
+                    thr, brk = self._ai_longitudinal(v_align, plan)
                     boost_want = False
-                    steer = clamp(h_err - 0.15 * lat, -0.45, 0.45)
-                    aligned = abs(h_err) < 0.45 and abs(lat) < hw - 1.5
-                    if aligned and self._rec_t >= 0.4:
+                    steer = clamp(1.2 * err_rec, -0.48, 0.48)
+                    fwd_stalled = False
+                    if self._rec_anchor is None:
+                        self._rec_anchor = (self.pos[0], self.pos[1], t)
+                    elif t - self._rec_anchor[2] >= 0.7:
+                        if math.hypot(self.pos[0] - self._rec_anchor[0], self.pos[1] - self._rec_anchor[1]) < 0.35:
+                            fwd_stalled = True
+                        self._rec_anchor = (self.pos[0], self.pos[1], t)
+                    near_wall_bad = abs(lat) > hw - 1.3 and abs(err_rec) > 0.5
+                    aligned = abs(h_err) < 0.45 and abs(lat) < hw - 1.2
+                    if aligned and self._rec_t >= 0.3:
                         self._rec_state = "RACE"
                         self._rec_t = 0.0
+                        self._rec_anchor = None
                         self._prog_anchor = None
                         self.pid.reset()
-                    elif self._rec_t >= 2.0:
+                    elif fwd_stalled or (self._rec_t >= 0.5 and near_wall_bad) or self._rec_t >= 2.0:
                         self._rec_state = "REVERSE"
                         self._rec_t = 0.0
                         self._rec_anchor = None
@@ -503,13 +516,15 @@ class RaceDriver:
                         self._prog_anchor = (prog, t)
                     else:
                         ap, at = self._prog_anchor
-                        if t - at >= 1.5:
+                        wrong_way = abs(h_err) > 1.7 and abs(self.v_fwd) < 9.0
+                        if wrong_way or t - at >= 1.2:
                             prog = self.track.progress(self.pos[0], self.pos[1], idx)
                             moved = (prog - ap + 0.5 * self.track.length) % self.track.length - 0.5 * self.track.length
                             car_block = ((plan["obstacle"].get("ahead_r") is not None and
                                           plan["obstacle"]["ahead_r"] < 10.0) or self._spotter_vcap is not None)
-                            if abs(moved) < 1.2 and abs(self.v_fwd) < 4.0 and plan["v_target"] > 8.0 and not yellow and not car_block:
-                                self._rec_state = "REVERSE"
+                            stalled = abs(moved) < 1.5 and abs(self.v_fwd) < 4.0 and plan["v_target"] > 4.0
+                            if (wrong_way or stalled) and not yellow and not car_block:
+                                self._rec_state = "REVERSE" if (abs(lat) > hw - 2.5 or abs(self.v_fwd) < 2.5) else "ALIGN"
                                 self._rec_t = 0.0
                                 self._rec_anchor = None
                             else:
