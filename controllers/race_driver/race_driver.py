@@ -27,18 +27,18 @@ GEAR_KMH = (0, 55, 95, 135, 175, 215, 250)           # upshift speeds -> gears 1
 SURFACE_GRIP = {"dry": 1.0, "wet": 0.5, "oil": 0.05, "curb": 0.69, "grass": 0.44}   # mu / mu_dry
 
 PERSONALITIES = {
-    "hero_auto": dict(label="HERO (AUTOPILOT)", steer="stanley", speed_factor=0.97, pid=True, circle=True,
+    "hero_auto": dict(label="HERO (AUTOPILOT)", steer="stanley", speed_factor=0.98, pid=True, circle=True,
                       abs=True, style="clean", boost="straight"),
     "apex_pro": dict(label="THE APEX PURIST", steer="stanley", speed_factor=0.99, pid=True, circle=True,
                      abs=True, style="clean", boost="straight", aggr=0.9),
-    "nascar_drafter": dict(label="THE AGGRESSIVE DRAFTER", steer="pure_pursuit", speed_factor=0.97, pid=False,
-                           circle=False, abs=True, style="draft", boost="lunge", aggr=1.3, side_gap=3.4),
-    "late_braker": dict(label="THE LATE BRAKER", steer="pure_pursuit", speed_factor=0.98, pid=False, circle=False,
-                        abs=True, style="dive", boost="none", brake_scale=1.0 / 0.85, wide=1.6, aggr=1.3,
-                        side_gap=3.8),
-    "chaotic_rookie": dict(label="THE CHAOTIC ROOKIE", steer="pure_pursuit", speed_factor=0.95, pid=False,
-                           circle=False, abs=False, style="dive", boost="none", noise=0.012, aggr=1.7,
-                           side_gap=3.6, jitter=1.0, late_prob=0.55, late_scale=1.35),
+    "nascar_drafter": dict(label="THE SLIPSTREAM SPECIALIST", steer="stanley", speed_factor=0.985, pid=True,
+                           circle=True, abs=True, style="draft", boost="lunge", aggr=1.0, side_gap=3.3),
+    "late_braker": dict(label="THE DEFENSIVE RACER", steer="stanley", speed_factor=0.97, pid=True, circle=True,
+                        abs=True, style="dive", boost="none", brake_scale=1.03, wide=0.4, aggr=1.05,
+                        side_gap=3.4),
+    "chaotic_rookie": dict(label="THE ROOKIE", steer="stanley", speed_factor=0.95, pid=True,
+                           circle=True, abs=True, style="dive", boost="none", noise=0.0015, aggr=1.05,
+                           side_gap=3.4, jitter=0.25, late_prob=0.08, late_scale=1.01),
 }
 DEFAULT_NAMES = {"hero": "HERO", "apex_pro": "APEX PURIST", "nascar_drafter": "DRAFTER",
                  "late_braker": "LATE BRAKER", "chaotic_rookie": "ROOKIE"}
@@ -211,6 +211,7 @@ class RaceDriver:
         self.prev_pos = None
         self.yaw = 0.0
         self.speed = 0.0
+        self.v_fwd = 0.0
         self.vel_head = 0.0
         self.yaw_rate = 0.0
         self.dets = []
@@ -221,6 +222,11 @@ class RaceDriver:
         self.rookie_late = False
         self.in_zone = False
         self.hold = True
+        self._spotter_vcap = None
+        self._rec_state = "RACE"
+        self._rec_t = 0.0
+        self._rec_anchor = None
+        self._prog_anchor = None
         self.last = {"throttle": 0.0, "brake": 1.0, "steer": 0.0}
         self.mode = "MANUAL+ASSIST" if self.is_hero else "AI"
         print("[%s] #%d %s ready (%s)" % (robot.getName(), self.number, self.name, self.pers["label"]))
@@ -248,6 +254,7 @@ class RaceDriver:
         self.yaw = self.imu.getRollPitchYaw()[2]
         self.speed = self.gps.getSpeed()
         sv = self.gps.getSpeedVector()
+        self.v_fwd = sv[0] * math.cos(self.yaw) + sv[1] * math.sin(self.yaw)
         if self.speed > 3.0:
             self.vel_head = math.atan2(sv[1], sv[0])
         else:
@@ -282,6 +289,11 @@ class RaceDriver:
         self.prev_pos = None
         self.rookie_late = False
         self.hold = True
+        self._spotter_vcap = None
+        self._rec_state = "RACE"
+        self._rec_t = 0.0
+        self._rec_anchor = None
+        self._prog_anchor = None
 
     # ------------------------------------------------------------------ control laws
     def _gear(self):
@@ -318,7 +330,7 @@ class RaceDriver:
             thr = clamp(u / 3.0, 0.0, 1.0)
             brk = clamp(-(u + 0.9 * a_ff) / cap, 0.0, 1.0) if (u + 0.9 * a_ff) < 0 else 0.0
             # smooth braking: slew-rate limit pedal application
-            brk = min(brk, self.brake_cmd + 6.0 * dt) if brk > self.brake_cmd else brk
+            brk = min(brk, self.brake_cmd + 14.0 * dt) if brk > self.brake_cmd else brk
         else:
             thr = clamp(0.5 * err, 0.0, 1.0)
             brk = clamp(-0.35 * err - 0.8 * a_ff / cap, 0.0, 1.0)
@@ -344,13 +356,14 @@ class RaceDriver:
         return self.pers["late_scale"] if (inside and self.rookie_late) else None
 
     def _spotter(self):
-        """Blind-spot guard: the LiDAR sits at the nose, so cars alongside are invisible to it.
-        The director's broadcast positions act as a spotter: push away from anyone within ~3.2 m abeam."""
+        """Blind-spot guard + forward collision check using broadcast car positions."""
+        self._spotter_vcap = None
         cars = self.race.get("cars")
         if not cars:
             return 0.0
         cy, sy = math.cos(self.yaw), math.sin(self.yaw)
         push = 0.0
+        v_cap = None
         for k, c in cars.items():
             if int(k) == self.number:
                 continue
@@ -363,6 +376,12 @@ class RaceDriver:
                     direction = 1.0 if self.number > int(k) else -1.0
                 if abs(mag) > abs(push):
                     push = direction * mag
+            if 2.0 < along < 10.5 and abs(side) < 1.8:
+                other_v = float(c.get("v", self.speed))
+                along_pred = along + (other_v - self.speed) * 0.35
+                cap = max(0.0, other_v + math.sqrt(2.0 * 6.0 * max(0.0, along_pred - 9.0)) - 1.0)
+                v_cap = cap if v_cap is None else min(v_cap, cap)
+        self._spotter_vcap = v_cap
         return push
 
     def _plan(self, yellow, ahead_info):
@@ -371,10 +390,12 @@ class RaceDriver:
         slip = bool(me.get("slip"))
         kw = dict(grip_scale=self._grip_scale(), yellow=yellow, slip_active=slip, brake_scale=brake_scale,
                   side_push=self._spotter())
+        if self._spotter_vcap is not None:
+            kw["speed_cap"] = self._spotter_vcap
         if yellow and ahead_info:
             kw["ahead_gap"], kw["ahead_speed"] = ahead_info
         if me.get("finished") or self.race.get("phase") == "finished":
-            kw["speed_cap"] = 22.0
+            kw["speed_cap"] = min(kw["speed_cap"], 22.0) if "speed_cap" in kw else 22.0
         return self.planner.plan(self.pos[0], self.pos[1], self.yaw, self.speed, self.dt,
                                  self.dets, **kw)
 
@@ -411,6 +432,7 @@ class RaceDriver:
             idx = self.planner.idx if self.planner.idx is not None else self.track.nearest(self.pos[0], self.pos[1])
             self.dets = self.lp.detections(ranges, (self.pos[0], self.pos[1], self.yaw), self.track, idx)
 
+        reverse_ai = False
         if phase == "countdown":                          # hold on the grid
             self.hold = True
             plan = self._plan(False, None)
@@ -437,6 +459,61 @@ class RaceDriver:
                 if "noise" in self.pers:
                     self.noise += 0.08 * (self.rng.uniform(-1, 1) * self.pers["noise"] * 3.0 - self.noise)
                     steer += self.noise * (0.5 + min(1.0, self.speed / 40.0))
+
+                # 3-state recovery machine: RACE -> REVERSE -> ALIGN -> RACE
+                idx = plan["idx"]
+                lat = plan["lat"]
+                hw = plan["hw"]
+                h_err = wrap_angle(self.track.rl_h[idx] - self.yaw)
+                if self._rec_state == "REVERSE":
+                    self._rec_t += self.dt
+                    reverse_ai = True
+                    thr, brk, boost_want = 0.0, 0.0, False
+                    # Reverse away from the wall / toward track centreline
+                    steer = clamp(-0.45 * math.copysign(1.0, lat if abs(lat) > 0.5 else h_err), -0.45, 0.45)
+                    rev_stalled = False
+                    if self._rec_anchor is None:
+                        self._rec_anchor = (self.pos[0], self.pos[1], t)
+                    elif t - self._rec_anchor[2] >= 1.2:
+                        if math.hypot(self.pos[0] - self._rec_anchor[0], self.pos[1] - self._rec_anchor[1]) < 0.8:
+                            rev_stalled = True
+                        self._rec_anchor = (self.pos[0], self.pos[1], t)
+                    if (self._rec_t >= 0.7 and abs(lat) < hw - 2.0) or rev_stalled or self._rec_t >= 2.2:
+                        self._rec_state = "ALIGN"
+                        self._rec_t = 0.0
+                        self._rec_anchor = None
+                elif self._rec_state == "ALIGN":
+                    self._rec_t += self.dt
+                    thr, brk = self._ai_longitudinal(12.0, plan)
+                    boost_want = False
+                    steer = clamp(h_err - 0.15 * lat, -0.45, 0.45)
+                    aligned = abs(h_err) < 0.45 and abs(lat) < hw - 1.5
+                    if aligned and self._rec_t >= 0.4:
+                        self._rec_state = "RACE"
+                        self._rec_t = 0.0
+                        self._prog_anchor = None
+                        self.pid.reset()
+                    elif self._rec_t >= 2.0:
+                        self._rec_state = "REVERSE"
+                        self._rec_t = 0.0
+                        self._rec_anchor = None
+                else:
+                    if self._prog_anchor is None:
+                        prog = self.track.progress(self.pos[0], self.pos[1], idx)
+                        self._prog_anchor = (prog, t)
+                    else:
+                        ap, at = self._prog_anchor
+                        if t - at >= 1.5:
+                            prog = self.track.progress(self.pos[0], self.pos[1], idx)
+                            moved = (prog - ap + 0.5 * self.track.length) % self.track.length - 0.5 * self.track.length
+                            car_block = ((plan["obstacle"].get("ahead_r") is not None and
+                                          plan["obstacle"]["ahead_r"] < 10.0) or self._spotter_vcap is not None)
+                            if abs(moved) < 1.2 and abs(self.v_fwd) < 4.0 and plan["v_target"] > 8.0 and not yellow and not car_block:
+                                self._rec_state = "REVERSE"
+                                self._rec_t = 0.0
+                                self._rec_anchor = None
+                            else:
+                                self._prog_anchor = (prog, t)
             boost_on = self.boost.update(self.dt, boost_want and not yellow)
             if brk > 0.02:
                 boost_on = False
@@ -447,7 +524,8 @@ class RaceDriver:
         self.delta += clamp(steer - self.delta, -rate * self.dt, rate * self.dt)
         self.drive.set_steer(self.delta)
         tq_scale = math.sqrt(self.tires.factor) * min(1.0, self._grip_scale() + 0.3)
-        reverse = self.is_hero and not self.autopilot and getattr(self, "_reverse", False)
+        reverse = (self.is_hero and not self.autopilot and getattr(self, "_reverse", False)) or (
+            phase != "countdown" and reverse_ai)
         self.drive.apply(thr, brk, self.speed, abs_on=self.pers["abs"], tcs_on=True, torque_scale=tq_scale,
                          boost=boost_on, reverse=reverse)
         self.last = {"throttle": thr, "brake": brk, "steer": self.delta}
@@ -487,7 +565,7 @@ class RaceDriver:
         down = KEY_S in keys or KEY_DOWN in keys
         left = KEY_A in keys or KEY_LEFT in keys
         right = KEY_D in keys or KEY_RIGHT in keys
-        self._reverse = down and v < 1.0 and not up
+        self._reverse = down and self.v_fwd < 0.8 and not up
 
         self.m_thr += clamp((1.0 if up else 0.0) - self.m_thr, -6.0 * dt, 3.0 * dt)
         brake_t = 1.0 if (down and not self._reverse) else 0.0

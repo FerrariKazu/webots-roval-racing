@@ -378,7 +378,7 @@ def build_world(data):
         m = Mesh()
         for i in range(n):
             blend = clamp((W_OVAL - w[i]) / 4.0, 0.0, 1.0)
-            off = 0.8 + 5.2 * blend
+            off = 5.0 * blend
             ex = cx[i] + side * (w[i] / 2.0 * math.cos(bank[i]) + off) * nx[i]
             ey = cy[i] + side * (w[i] / 2.0 * math.cos(bank[i]) + off) * ny[i]
             ez = surf(i, side * w[i] / 2.0)[2]

@@ -281,10 +281,11 @@ class ObstacleLogic:
                 self.closing += 0.5 * (((self.prev_r - r) / dt) - self.closing)
             self.prev_r = r
             v_obs = max(0.0, speed - self.closing)
+            r_pred = max(0.0, r - max(0.0, self.closing) * 0.45)
             static = v_obs < 3.0
             allow_pass = allow_pass or static            # hazards must always be dodged
             out["ahead_r"] = r
-            need = r < (14.0 + 1.3 * max(0.0, speed - v_obs)) * self.aggr
+            need = r_pred < (14.0 + 1.3 * max(0.0, speed - v_obs)) * self.aggr
             if self.style == "draft" and not static and allow_pass:
                 if slip_active and straight and r < 14.0:
                     self.lunge = True
@@ -296,16 +297,20 @@ class ObstacleLogic:
                 need = True
                 out["boost"] = True
             if need and allow_pass:
-                self.hold = 1.0
-                self.target_lat = self._choose(ahead, dets, hw)
-                out["active"] = True
+                tgt = self._choose(ahead, dets, hw)
+                if tgt is not None:
+                    self.hold = 1.3
+                    self.target_lat = tgt
+                    out["active"] = True
+                else:
+                    out["v_limit"] = v_obs + math.sqrt(2.0 * 6.0 * max(0.0, r_pred - 12.0))
             elif not allow_pass:
-                out["v_limit"] = v_obs + math.sqrt(2.0 * 6.0 * max(0.0, r - 12.0))
+                out["v_limit"] = v_obs + math.sqrt(2.0 * 6.0 * max(0.0, r_pred - 12.0))
             sep = abs(ahead["dev"]) if track is not None else abs(ahead["ly"])
             if (self.target_lat is None or sep < 1.9) and r < 75.0:
-                # kinematic follow limit: can always stop behind the obstacle at ~6 m/s^2 (+ reaction margin)
-                margin = 7.0 + 0.3 * max(0.0, self.closing)
-                v_follow = v_obs + math.sqrt(2.0 * 6.0 * max(0.0, r - margin))
+                # kinematic follow limit using predicted gap + closing rate
+                margin = 9.9 + 0.48 * max(0.0, self.closing)
+                v_follow = v_obs + math.sqrt(2.0 * 6.0 * max(0.0, r_pred - margin))
                 out["v_limit"] = min(out["v_limit"] or 1e9, v_follow)
         else:
             self.prev_r = None
@@ -326,15 +331,18 @@ class ObstacleLogic:
     def _choose(self, ahead, dets, hw):
         lat_c = ahead["lat"]
         gap = self.side_gap + (0.4 * self.jitter)
-        lim = hw - 1.5
+        lim = hw - 1.6
         cands = []
         for sgn in (1.0, -1.0):
             tgt = lat_c + sgn * gap
-            blocked = any(0.0 < d["lx"] < 14.0 and d is not ahead and 1.0 < sgn * d["ly"] < 4.2 for d in dets)
-            if abs(tgt) <= lim and not blocked:
+            beside_blocked = any(0.0 < d["lx"] < 14.0 and d is not ahead and 1.0 < sgn * d["ly"] < 4.2 for d in dets)
+            beyond_blocked = any(14.0 <= d["lx"] < 30.0 and d is not ahead and abs(d["lat"] - tgt) < 2.2 for d in dets)
+            if abs(tgt) <= lim and not beside_blocked and not beyond_blocked:
                 cands.append((lim - abs(tgt), tgt))
         if cands:
             return max(cands)[1]
+        if lim < 1.0:
+            return None
         return clamp(lat_c - math.copysign(gap, lat_c if lat_c else 1.0), -lim, lim)
 
 
@@ -363,11 +371,12 @@ class PathPlanner:
 
     def profile(self, grip_scale, brake_scale=None):
         bs = self.p["brake_scale"] if brake_scale is None else brake_scale
-        key = (round(grip_scale, 2), round(bs, 3))
+        gs = round(grip_scale / 0.025) * 0.025
+        key = (round(gs, 3), round(bs, 3))
         if key not in self._profiles:
             if len(self._profiles) > 12:
                 self._profiles.clear()
-            mu = max(0.12, self.t.model["mu_dry"] * grip_scale)
+            mu = max(0.12, self.t.model["mu_dry"] * gs)
             self._profiles[key] = speed_profile(self.t.rl_k, self.t.bank_rad, self.t.rl_ds, self.t.model,
                                                 mu, bs, self.p["accel_scale"])
         return self._profiles[key]
@@ -390,7 +399,8 @@ class PathPlanner:
         nx, ny = -math.sin(h), math.cos(h)
         cross = offset + (t.rl_x[fi] - fx) * nx + (t.rl_y[fi] - fy) * ny
         psi = wrap_angle(h - yaw)
-        ff = math.atan(L * t.rl_k[t.ahead(fi, 0.15 * v)])
+        k_preview = 0.4 * t.rl_k[fi] + 0.6 * t.rl_k[t.ahead(fi, 0.25 * v)]
+        ff = math.atan(L * k_preview)
         return ff + psi + math.atan2(self.p["k_stanley"] * cross, v + self.p["ks"])
 
     def plan(self, x, y, yaw, v, dt, dets=None, grip_scale=1.0, yellow=False, slip_active=False,
@@ -418,10 +428,12 @@ class PathPlanner:
         tgt = 0.0
         if ob["lat"] is not None:
             tgt = ob["lat"] - rl_lat
-        elif self.p["wide"]:
-            kk = t.rl_k[t.ahead(idx, 35)]
-            tgt = -math.copysign(self.p["wide"], kk) * clamp(abs(kk) * 45.0, 0.0, 1.0)
-        tgt = clamp(tgt + side_push, -(hw - 1.4) - rl_lat, (hw - 1.4) - rl_lat)
+        else:
+            if self.p["wide"]:
+                kk = t.rl_k[t.ahead(idx, 35)]
+                tgt = -math.copysign(self.p["wide"], kk) * clamp(abs(kk) * 45.0, 0.0, 1.0)
+            tgt = clamp(tgt + side_push, -(hw - 1.4) - rl_lat, (hw - 1.4) - rl_lat)
+        tgt = clamp(tgt, -(hw - 1.4) - rl_lat, (hw - 1.4) - rl_lat)
         step = (3.0 + 0.05 * v) * dt                      # lateral slew grows with speed
         self.offset += clamp(tgt - self.offset, -step, step)
 
@@ -430,7 +442,21 @@ class PathPlanner:
         else:
             steer = self.steer_stanley(x, y, yaw, v, idx, self.offset)
 
-        v_t = prof[j] * self.p["speed_factor"]
+        # Braking-distance planning over the upcoming speed profile
+        mu_eff = max(0.12, t.model["mu_dry"] * grip_scale)
+        a_brk = clamp(0.85 * mu_eff * (t.model["g"] + t.model["k_df"] * 0.5 * v * v), 5.0, 14.0)
+        d_stop = max(12.0, (v * v) / (2.0 * a_brk) + 6.0)
+        n_ahead = max(2, int(d_stop / t.ds))
+        v_plan = prof[j]
+        react_d = 0.15 * max(0.0, v)
+        for q in range(1, n_ahead + 1, 2):
+            d_m = q * t.ds
+            vk = prof[(idx + q) % t.n]
+            if vk < v_plan:
+                v_allow = math.sqrt(vk * vk + 2.0 * a_brk * max(0.0, d_m - react_d))
+                if v_allow < v_plan:
+                    v_plan = v_allow
+        v_t = v_plan * self.p["speed_factor"]
         if ob["v_limit"] is not None:
             v_t = min(v_t, ob["v_limit"])
         if yellow:

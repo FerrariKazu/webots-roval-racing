@@ -105,15 +105,20 @@ PROTO RaceCar [
           children [
             DEF WHEEL_VISUAL Group {
             children [
-              Shape { appearance PBRAppearance { baseColor 0.03 0.03 0.03 roughness 0.9 } geometry Cylinder { height 0.36 radius 0.33 subdivision 24 } }
-              Shape { appearance PBRAppearance { baseColor 0.75 0.75 0.78 roughness 0.3 metalness 0.8 } geometry Cylinder { height 0.372 radius 0.20 subdivision 16 } }
+              Pose {
+                rotation 1 0 0 1.5708
+                children [
+                  Shape { appearance PBRAppearance { baseColor 0.03 0.03 0.03 roughness 0.9 } geometry Cylinder { height 0.36 radius 0.33 subdivision 24 } }
+                  Shape { appearance PBRAppearance { baseColor 0.75 0.75 0.78 roughness 0.3 metalness 0.8 } geometry Cylinder { height 0.372 radius 0.20 subdivision 16 } }
+                ]
+              }
               Pose { translation 0 0.188 0.15 children [ Shape { appearance PBRAppearance { baseColor 1 1 1 roughness 0.5 } geometry Box { size 0.10 0.01 0.20 } } ] }
               Pose { translation 0 -0.188 0.15 children [ Shape { appearance PBRAppearance { baseColor 1 1 1 roughness 0.5 } geometry Box { size 0.10 0.01 0.20 } } ] }
             ]
           }
           ]
           contactMaterial "tire"
-          boundingObject Cylinder { height 0.36 radius 0.33 subdivision 24 }
+          boundingObject Pose { rotation 1 0 0 1.5708 children [ Cylinder { height 0.36 radius 0.33 subdivision 24 } ] }
           physics Physics { density -1 mass IS wheelMass }
         }
       }
@@ -145,7 +150,7 @@ PROTO RaceCar [
             USE WHEEL_VISUAL
           ]
           contactMaterial "tire"
-          boundingObject Cylinder { height 0.36 radius 0.33 subdivision 24 }
+          boundingObject Pose { rotation 1 0 0 1.5708 children [ Cylinder { height 0.36 radius 0.33 subdivision 24 } ] }
           physics Physics { density -1 mass IS wheelMass }
         }
       }
@@ -177,7 +182,7 @@ PROTO RaceCar [
             USE WHEEL_VISUAL
           ]
           contactMaterial "tire"
-          boundingObject Cylinder { height 0.36 radius 0.33 subdivision 24 }
+          boundingObject Pose { rotation 1 0 0 1.5708 children [ Cylinder { height 0.36 radius 0.33 subdivision 24 } ] }
           physics Physics { density -1 mass IS wheelMass }
         }
       }
@@ -209,7 +214,7 @@ PROTO RaceCar [
             USE WHEEL_VISUAL
           ]
           contactMaterial "tire"
-          boundingObject Cylinder { height 0.36 radius 0.33 subdivision 24 }
+          boundingObject Pose { rotation 1 0 0 1.5708 children [ Cylinder { height 0.36 radius 0.33 subdivision 24 } ] }
           physics Physics { density -1 mass IS wheelMass }
         }
       }
