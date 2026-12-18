@@ -53,9 +53,11 @@ class BoostSystem:
         self.reset()
 
     def reset(self):
+        """Restore full boost charge and unlock the system."""
         self.charge, self.active, self.locked = 1.0, False, False
 
     def update(self, dt, want):
+        """Drain boost while active (4 s) or recharge (12 s); lock until 30% rearm if emptied."""
         if self.locked and self.charge >= self.REARM:
             self.locked = False
         self.active = bool(want) and not self.locked and self.charge > 0.02
@@ -75,10 +77,12 @@ class TireModel:
         self.wear = 0.0
 
     def update(self, dist, lat_acc):
+        """Accumulate tyre wear from distance travelled and lateral acceleration load."""
         self.wear += dist * 1.0e-5 * (1.0 + 2.0 * min(1.0, abs(lat_acc) / 20.0))
 
     @property
     def factor(self):
+        """Remaining tyre grip multiplier, floored at 70%."""
         return max(0.70, 1.0 - self.wear)
 
 
@@ -106,6 +110,7 @@ class Drivetrain:
         self.tcs_active = False
 
     def read_wheels(self):
+        """Differentiate wheel position sensors to estimate angular speed (rad/s) for ABS and TCS."""
         for t in self.tags:
             a = self.ps[t].getValue()
             if self.prev[t] is not None and a == a:
@@ -113,6 +118,7 @@ class Drivetrain:
             self.prev[t] = a
 
     def set_steer(self, delta):
+        """Apply Ackermann steering geometry to the front wheels (rear axle stays straight)."""
         L, T = self.m["wheelbase"], self.m["track_width"]
         td = math.tan(delta)
         dl = math.atan2(L * td, L - 0.5 * T * td)      # Ackermann: left wheel is inner for delta > 0
@@ -123,6 +129,7 @@ class Drivetrain:
         self.steer["rr"].setPosition(0.0)
 
     def apply(self, throttle, brake, v, abs_on=True, tcs_on=True, torque_scale=1.0, boost=None, reverse=False):
+        """Drive the 4 wheel motors with 4-wheel braking (ABS), rear-wheel drive (TCS), or reverse."""
         r = self.m["wheel_radius"]
         vw = max(v, 0.0) / r
         drive_nom = self.m["drive_force"] * r / 2.0
@@ -159,6 +166,8 @@ class Drivetrain:
 
 
 class RaceDriver:
+    """Main Webots robot controller: handles sensors, planning, recovery, HUD, and hero manual input."""
+
     def __init__(self, robot, args=None):
         self.robot = robot
         args = list(args or [])
@@ -235,6 +244,7 @@ class RaceDriver:
 
     # ------------------------------------------------------------------ io
     def _read_messages(self):
+        """Drain the channel-1 receiver queue and keep the latest Race Director state broadcast."""
         while self.rx.getQueueLength() > 0:
             try:
                 msg = self.rx.getString()
@@ -250,6 +260,7 @@ class RaceDriver:
                 self.race = data
 
     def _sense(self):
+        """Read GPS, IMU, Gyro, and wheel encoders; compute signed forward speed `v_fwd`."""
         self.pos = tuple(self.gps.getValues())
         self.yaw = self.imu.getRollPitchYaw()[2]
         self.speed = self.gps.getSpeed()
@@ -263,9 +274,11 @@ class RaceDriver:
         self.drive.read_wheels()
 
     def _me(self):
+        """Return this car's entry from the latest director broadcast (empty dict if unavailable)."""
         return self.race.get("cars", {}).get(str(self.number), {})
 
     def _keys(self):
+        """Collect currently pressed keyboard codes, filtering out Shift+W (director weather toggle)."""
         keys, raw = set(), self.kb.getKey()
         while raw != -1:
             code = raw & KEY_MASK
@@ -278,6 +291,7 @@ class RaceDriver:
 
     # ------------------------------------------------------------------ reset
     def _reset(self):
+        """Reset planner, PID, boost, tyre wear, and recovery state on director epoch change."""
         self.planner.reset()
         self.pid.reset()
         self.boost.reset()
@@ -297,6 +311,7 @@ class RaceDriver:
 
     # ------------------------------------------------------------------ control laws
     def _gear(self):
+        """Map current speed (km/h) to a 1..7 display gear."""
         kmh = self.speed * 3.6
         g = 1
         for i, thr in enumerate(GEAR_KMH):
@@ -305,9 +320,11 @@ class RaceDriver:
         return min(7, g)
 
     def _surface(self):
+        """Current surface tag ('dry', 'wet', 'oil', 'curb', 'grass') reported by the director."""
         return self._me().get("surf", "dry")
 
     def _grip_scale(self):
+        """Effective dry-relative grip multiplier combining weather and tyre wear."""
         weather = SURFACE_GRIP["wet"] if self.race.get("wet") else 1.0
         return clamp(weather * self.tires.factor, 0.3, 1.0)
 
@@ -321,6 +338,7 @@ class RaceDriver:
         return clamp(1.1 * (beta - math.copysign(0.08, beta)), -0.3, 0.3)
 
     def _ai_longitudinal(self, v_t, plan):
+        """Convert target speed `v_t` and profile feed-forward `a_ref` into (throttle, brake) pedals."""
         v, dt, p = self.speed, self.dt, self.pers
         err = v_t - v
         a_ff = plan["a_ref"] if v > v_t * 0.9 or plan["a_ref"] < -4.0 else 0.0     # profile feed-forward
@@ -344,6 +362,7 @@ class RaceDriver:
         return thr, brk
 
     def _rookie_events(self, idx):
+        """Trigger occasional late braking for the rookie personality inside the hairpin entry zone."""
         z = self.track.zones.get("hairpin")
         if not z or "late_prob" not in self.pers:
             return None
@@ -385,6 +404,7 @@ class RaceDriver:
         return push
 
     def _plan(self, yellow, ahead_info):
+        """Gather race flags, weather grip, and spotter inputs, then invoke `PathPlanner.plan`."""
         me = self._me()
         brake_scale = self._rookie_events(self.planner.idx) if self.planner.idx is not None else None
         slip = bool(me.get("slip"))
@@ -400,6 +420,7 @@ class RaceDriver:
                                  self.dets, **kw)
 
     def _ahead_info(self):
+        """Return `(gap_m, speed_mps)` to the car immediately ahead for yellow-flag spacing."""
         me = self._me()
         n = me.get("ahead_n")
         if n is None or me.get("gap_ahead_m") is None:
@@ -409,6 +430,7 @@ class RaceDriver:
 
     # ------------------------------------------------------------------ main step
     def update(self):
+        """Run one simulation tick: sense, poll LiDAR at 20 Hz, plan/recover, actuate, and send telemetry."""
         self.step_n += 1
         self._read_messages()
         self._sense()
@@ -555,6 +577,7 @@ class RaceDriver:
             self.hud.render(self._telemetry(boost_on), self.race)
 
     def _telemetry(self, boost_on):
+        """Build the telemetry dictionary consumed by `TelemetryHUD.render`."""
         me = self._me()
         surf = SURFACE_GRIP.get(self._surface(), 1.0)
         return {"number": self.number, "name": self.name, "speed_kmh": self.speed * 3.6, "gear": self._gear(),
@@ -575,6 +598,7 @@ class RaceDriver:
         self.prev_keys = keys
 
     def _manual(self, plan, yellow, keys):
+        """Map WASD/arrows + SPACE into smooth throttle/brake/steer with AI stability and safety assists."""
         dt, v = self.dt, self.speed
         up = KEY_W in keys or KEY_UP in keys
         down = KEY_S in keys or KEY_DOWN in keys
@@ -612,6 +636,7 @@ class RaceDriver:
 
 
 def main():
+    """Entry point called by Webots when launching the `race_driver` controller."""
     from controller import Robot
     robot = Robot()
     driver = RaceDriver(robot, sys.argv[1:])

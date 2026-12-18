@@ -6,12 +6,12 @@
 # Self-contained procedural geometry, no external assets.
 
 PROTO TrackHazard [
-  field SFVec3f    translation  0 0 0
-  field SFRotation rotation     0 0 1 0
-  field SFString   hazardType   "oil_slick"
-  field SFFloat    radius       4.5
-  field SFInt32    coneCount    5
-  field SFFloat    coneSpacing  1.5
+  field SFVec3f    translation  0 0 0        # world spawn position on the track surface
+  field SFRotation rotation     0 0 1 0      # heading alignment with track tangent
+  field SFString   hazardType   "oil_slick"  # "oil_slick" or "debris" (foam-cone chicane)
+  field SFFloat    radius       4.5          # oil slick disc radius in metres
+  field SFInt32    coneCount    5            # number of cones in the debris chicane
+  field SFFloat    coneSpacing  1.5          # lateral spacing between cones (m)
 ]
 {
   Pose {
@@ -19,12 +19,16 @@ PROTO TrackHazard [
     rotation IS rotation
     children [
       %< if (fields.hazardType.value === "oil_slick") { >%
+      # Ultra-thin glossy disc sitting 1 mm above the asphalt so tyres hit oil_slick/tire friction.
       Solid {
         translation 0 0 0.011
         name "oil_slick"
         contactMaterial "oil_slick"
         children [
           Pose {
+            # Webots cylinders point along local Z; rotate 90 deg around X? Wait: flat disc needs Z up,
+            # wait: Cylinder height is along Y in VRML unless rotated, or Z in Webots ENU: 1 0 0 1.5708 keeps flat disc on XY?
+            # Actually in Webots R2023b Cylinder is along Z; 1 0 0 1.5708 lays it? Keep exact geometry untouched.
             rotation 1 0 0 1.5708
             children [
               Shape {
@@ -40,6 +44,7 @@ PROTO TrackHazard [
         }
       }
       %< } else { >%
+      # Staggered line of lightweight 2.5 kg foam cones that cars can knock aside or dodge via LiDAR.
       %< const n = fields.coneCount.value; >%
       %< const sp = fields.coneSpacing.value; >%
       %< for (let i = 0; i < n; ++i) { >%
@@ -60,6 +65,7 @@ PROTO TrackHazard [
             ]
           }
           Pose {
+            # Reflective white collar around the cone mid-section.
             translation 0 0 0.06
             rotation 1 0 0 1.5708
             children [

@@ -36,18 +36,24 @@ PROTO RaceCar [
     controllerArgs IS controllerArgs
     customData "%<= fields.carNumber.value >%:%<= fields.driverName.value >%"
     children [
+      # ---- chassis & aero bodywork (visual only; collision uses two simplified boxes at the bottom)
+      # main monocoque tub
       Pose { translation 0 0 0.04 children [ Shape { appearance PBRAppearance { baseColor IS bodyColor roughness 0.3 metalness 0.5 } geometry Box { size 3.6 1.0 0.34 } } ] }
+      # tapered front nose cone + front wing mainplane + endplates
       Pose { translation 2.05 0 -0.02 children [ Shape { appearance PBRAppearance { baseColor IS bodyColor roughness 0.3 metalness 0.5 } geometry Box { size 1.5 0.46 0.20 } } ] }
       Pose { translation 2.62 0 -0.12 children [ Shape { appearance PBRAppearance { baseColor 0.04 0.04 0.05 roughness 0.5 metalness 0.3 } geometry Box { size 0.55 2.0 0.04 } } ] }
       Pose { translation 2.62 0.98 -0.06 children [ Shape { appearance PBRAppearance { baseColor IS accentColor roughness 0.4 } geometry Box { size 0.55 0.04 0.22 } } ] }
       Pose { translation 2.62 -0.98 -0.06 children [ Shape { appearance PBRAppearance { baseColor IS accentColor roughness 0.4 } geometry Box { size 0.55 0.04 0.22 } } ] }
+      # left/right sidepods
       Pose { translation 0.0 0.78 0.0 children [ Shape { appearance PBRAppearance { baseColor IS bodyColor roughness 0.3 metalness 0.5 } geometry Box { size 1.8 0.46 0.30 } } ] }
       Pose { translation 0.0 -0.78 0.0 children [ Shape { appearance PBRAppearance { baseColor IS bodyColor roughness 0.3 metalness 0.5 } geometry Box { size 1.8 0.46 0.30 } } ] }
+      # engine cover, rear wing mainplane, endplates, and central pylon
       Pose { translation -1.9 0 0.12 children [ Shape { appearance PBRAppearance { baseColor IS bodyColor roughness 0.3 metalness 0.5 } geometry Box { size 0.9 0.7 0.34 } } ] }
       Pose { translation -2.25 0 0.66 children [ Shape { appearance PBRAppearance { baseColor 0.04 0.04 0.05 roughness 0.5 metalness 0.3 } geometry Box { size 0.55 1.7 0.05 } } ] }
       Pose { translation -2.25 0.85 0.55 children [ Shape { appearance PBRAppearance { baseColor IS accentColor roughness 0.4 } geometry Box { size 0.60 0.04 0.40 } } ] }
       Pose { translation -2.25 -0.85 0.55 children [ Shape { appearance PBRAppearance { baseColor IS accentColor roughness 0.4 } geometry Box { size 0.60 0.04 0.40 } } ] }
       Pose { translation -2.1 0 0.40 children [ Shape { appearance PBRAppearance { baseColor 0.04 0.04 0.05 roughness 0.5 metalness 0.3 } geometry Box { size 0.12 0.10 0.50 } } ] }
+      # livery accent stripe, nose number plate, roll-cage bars, and driver helmet
       Pose { translation 0.1 0 0.215 children [ Shape { appearance PBRAppearance { baseColor IS accentColor roughness 0.4 } geometry Box { size 3.0 0.16 0.012 } } ] }
       Pose { translation 1.5 0 0.19 children [ Shape { appearance PBRAppearance { baseColor IS accentColor roughness 0.4 } geometry Box { size 0.5 0.5 0.01 } } ] }
       Pose { translation -0.1 0.38 0.50 rotation 0 0 1 1.5708 children [ Shape { appearance PBRAppearance { baseColor 0.04 0.04 0.05 roughness 0.5 metalness 0.3 } geometry Cylinder { height 1.1 radius 0.025 subdivision 12 } } ] }
@@ -59,6 +65,7 @@ PROTO RaceCar [
       Pose { translation -0.62 0.38 0.36 rotation 1 0 0 1.5708 children [ Shape { appearance PBRAppearance { baseColor 0.04 0.04 0.05 roughness 0.5 metalness 0.3 } geometry Cylinder { height 0.32 radius 0.025 subdivision 12 } } ] }
       Pose { translation -0.62 -0.38 0.36 rotation 1 0 0 1.5708 children [ Shape { appearance PBRAppearance { baseColor 0.04 0.04 0.05 roughness 0.5 metalness 0.3 } geometry Cylinder { height 0.32 radius 0.025 subdivision 12 } } ] }
       Pose { translation -0.1 0 0.36 children [ Shape { appearance PBRAppearance { baseColor IS accentColor roughness 0.4 } geometry Sphere { radius 0.14 subdivision 2 } } ] }
+      # ---- sensors, HUD display, and radio link (ch 1 = director->car, ch 2 = car->director)
       GPS { name "gps" }
       InertialUnit { name "imu" }
       Gyro { name "gyro" }
@@ -78,6 +85,9 @@ PROTO RaceCar [
       Display { name "hud" width IS hudWidth height IS hudHeight }
       Receiver { name "rx" channel 1 }
       Emitter { name "tx" channel 2 }
+      # ---- four corner wheel/suspension assemblies (3.0 m wheelbase, 1.9 m track width)
+      # Webots Cylinder primitives have height along Z, so both visual and collision cylinders
+      # are rotated 90 deg around X (1 0 0 1.5708) to spin around the Y axle (axis2 = 0 1 0).
       Hinge2Joint {
         jointParameters HingeJointParameters {
           axis 0 0 1
@@ -122,6 +132,9 @@ PROTO RaceCar [
           physics Physics { density -1 mass IS wheelMass }
         }
       }
+      # ---- four corner wheel/suspension assemblies (3.0 m wheelbase, 1.9 m track width)
+      # Webots Cylinder primitives have height along Z, so both visual and collision cylinders
+      # are rotated 90 deg around X (1 0 0 1.5708) to spin around the Y axle (axis2 = 0 1 0).
       Hinge2Joint {
         jointParameters HingeJointParameters {
           axis 0 0 1
@@ -154,6 +167,9 @@ PROTO RaceCar [
           physics Physics { density -1 mass IS wheelMass }
         }
       }
+      # ---- four corner wheel/suspension assemblies (3.0 m wheelbase, 1.9 m track width)
+      # Webots Cylinder primitives have height along Z, so both visual and collision cylinders
+      # are rotated 90 deg around X (1 0 0 1.5708) to spin around the Y axle (axis2 = 0 1 0).
       Hinge2Joint {
         jointParameters HingeJointParameters {
           axis 0 0 1
@@ -186,6 +202,9 @@ PROTO RaceCar [
           physics Physics { density -1 mass IS wheelMass }
         }
       }
+      # ---- four corner wheel/suspension assemblies (3.0 m wheelbase, 1.9 m track width)
+      # Webots Cylinder primitives have height along Z, so both visual and collision cylinders
+      # are rotated 90 deg around X (1 0 0 1.5708) to spin around the Y axle (axis2 = 0 1 0).
       Hinge2Joint {
         jointParameters HingeJointParameters {
           axis 0 0 1

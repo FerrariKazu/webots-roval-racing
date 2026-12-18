@@ -1,4 +1,4 @@
-"""F1-style telemetry overlay drawn on a car's Webots Display device.
+"""F1-style telemetry overlay drawn on a car's Webots Display device
 
 Panels: live leaderboard, lap + 3-sector timing, digital speedometer / gear, tyre grip %,
 DRS / boost charge bar, status badges and a live radar mini-map of the Roval.
@@ -20,6 +20,7 @@ SECTOR_COLORS = {"P": PURPLE, "G": GREEN, "Y": YELLOW, "": 0x404650}
 
 
 def fmt_time(t):
+    """Format seconds as M:SS.mmm, or '--:--.---' when no time is recorded yet."""
     if t is None:
         return "--:--.---"
     m = int(t // 60)
@@ -27,18 +28,23 @@ def fmt_time(t):
 
 
 def fmt_gap(g, leader):
+    """Format gap-to-leader string ('LEADER', '+X.XXs', or '--')."""
     if leader:
         return "LEADER"
     return "--" if g is None else "+%.2fs" % g
 
 
 class TelemetryHUD:
+    """Draws the 960x540 F1-style broadcast overlay onto a Webots Display."""
+
     def __init__(self, display, track=None):
+        """Cache Display dimensions, allocate a blank clear buffer, and pre-project the minimap."""
         self.d = display
         self.w = display.getWidth()
         self.h = display.getHeight()
         self.blank = None
         try:
+            # Pre-allocate an all-zero BGRA image so _clear() is one fast paste instead of fillRectangle.
             self.blank = display.imageNew(bytes(self.w * self.h * 4), _BGRA, self.w, self.h)
         except Exception:
             self.blank = None
@@ -50,12 +56,14 @@ class TelemetryHUD:
 
     # ------------------------------------------------------------------ helpers
     def _build_minimap(self, track, box=(700, 14, 246, 150)):
+        """Downsample the track centre line and fit it cleanly inside the top-right radar box."""
         xs, ys = track.cl_x, track.cl_y
         step = 6
         pts = [(xs[i], ys[i]) for i in range(0, track.n, step)]
         minx, maxx = min(p[0] for p in pts), max(p[0] for p in pts)
         miny, maxy = min(p[1] for p in pts), max(p[1] for p in pts)
         pad = 10
+        # Uniform scale preserves the true aspect ratio of the oval + infield.
         sc = min((box[2] - 2 * pad) / (maxx - minx), (box[3] - 2 * pad) / (maxy - miny))
         ox = box[0] + (box[2] - sc * (maxx - minx)) / 2
         oy = box[1] + (box[3] - sc * (maxy - miny)) / 2
@@ -64,10 +72,12 @@ class TelemetryHUD:
         self.outline = [self.to_map(x, y) for x, y in pts]
 
     def to_map(self, x, y):
+        """Convert world (x, y) metres into pixel (px, py) coordinates (Y flipped for screen space)."""
         minx, maxy, sc, ox, oy = self.bounds
         return int(ox + (x - minx) * sc), int(oy + (maxy - y) * sc)
 
     def _clear(self):
+        """Wipe the previous frame using the cached blank image (or solid black fallback)."""
         d = self.d
         if self.blank is not None:
             d.imagePaste(self.blank, 0, 0, False)
@@ -77,6 +87,7 @@ class TelemetryHUD:
             d.fillRectangle(0, 0, self.w, self.h)
 
     def _panel(self, x, y, w, h, alpha=0.62):
+        """Draw a translucent dark card with a 4 px red accent bar on its left edge."""
         d = self.d
         d.setAlpha(alpha)
         d.setColor(PANEL)
@@ -86,12 +97,14 @@ class TelemetryHUD:
         d.fillRectangle(x, y, 4, h)
 
     def _text(self, s, x, y, color=WHITE, size=16):
+        """Draw bold Arial text at (x, y)."""
         d = self.d
         d.setFont("Arial", size, True)
         d.setColor(color)
         d.drawText(s, x, y)
 
     def _bar(self, x, y, w, h, frac, color, label):
+        """Draw a horizontal progress bar (0..1) with an overlaid label."""
         d = self.d
         d.setAlpha(0.8)
         d.setColor(0x2A2F3A)
@@ -103,7 +116,7 @@ class TelemetryHUD:
 
     # ------------------------------------------------------------------ main entry
     def render(self, tel, race):
-        """tel: own telemetry dict, race: last director broadcast (may be empty)."""
+        """Redraw all HUD panels from the car's telemetry dict (`tel`) and director broadcast (`race`)."""
         self.frames += 1
         d = self.d
         self._clear()

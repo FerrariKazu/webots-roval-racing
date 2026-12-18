@@ -15,6 +15,8 @@ MODEL = None
 
 
 class Motor:
+    """Mock Webots RotationalMotor storing position, target velocity, and torque."""
+
     def __init__(self):
         self.pos, self.vel, self.tq = 0.0, 0.0, 0.0
 
@@ -26,12 +28,15 @@ class Motor:
 
 
 class PosSensor:
+    """Mock Webots PositionSensor returning integrated wheel rotation angle."""
+
     def __init__(self): self.v = 0.0
     def enable(self, ts): pass
     def getValue(self): return self.v
 
 
 class Display:
+    """Mock Webots Display that counts HUD draw calls without rendering pixels."""
     BGRA, RGBA, ARGB = 4, 3, 2
     def __init__(self, w=960, h=540): self.w, self.h, self.calls = w, h, 0
     def getWidth(self): return self.w
@@ -46,6 +51,7 @@ class Display:
 
 
 class Keyboard:
+    """Mock Webots Keyboard queue; `press(*keys)` injects held keys for one poll cycle."""
     UP, DOWN, LEFT, RIGHT, SHIFT, CONTROL, ALT = 315, 317, 314, 316, 65536, 131072, 262144
     def __init__(self): self.keys, self._q = [], []
     def enable(self, ts): pass
@@ -60,6 +66,8 @@ class Keyboard:
 
 
 class Receiver:
+    """Mock Webots radio Receiver reading JSON packets from the shared `World.bus`."""
+
     def __init__(self, bus): self.bus, self.ch, self.q = bus, 1, []
     def enable(self, ts): self.bus.append(self)
     def setChannel(self, c): self.ch = c
@@ -70,6 +78,8 @@ class Receiver:
 
 
 class Emitter:
+    """Mock Webots radio Emitter broadcasting packets to Receivers on the matching channel."""
+
     def __init__(self, bus): self.bus, self.ch = bus, 1
     def setChannel(self, c): self.ch = c
     def send(self, data):
@@ -80,6 +90,8 @@ class Emitter:
 
 
 class Lidar:
+    """Mock 180-degree, 96-ray LiDAR backed by `World.lidar()`."""
+
     def __init__(self, car): self.car = car
     def enable(self, ts): pass
     def getFov(self): return math.pi
@@ -89,12 +101,16 @@ class Lidar:
 
 
 class SimpleDevice:
+    """Generic mock sensor whose `getValues()` delegates to a callable."""
+
     def __init__(self, fn): self.fn = fn
     def enable(self, ts): pass
     def getValues(self): return self.fn()
 
 
 class GPS(SimpleDevice):
+    """Mock GPS returning `(x, y, z)`, scalar speed, and world-frame velocity vector."""
+
     def __init__(self, car):
         super().__init__(lambda: [car.x, car.y, 0.4])
         self.car = car
@@ -103,6 +119,8 @@ class GPS(SimpleDevice):
 
 
 class IMU:
+    """Mock InertialUnit returning `[roll, pitch, yaw]`."""
+
     def __init__(self, car): self.car = car
     def enable(self, ts): pass
     def getRollPitchYaw(self): return [0.0, 0.0, self.car.yaw]

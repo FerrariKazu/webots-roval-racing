@@ -38,14 +38,17 @@ VEHICLE_MODEL["drag_coeff"] = 0.5 * VEHICLE_MODEL["air_density"] * VEHICLE_MODEL
 
 
 def wrap_angle(a):
+    """Wrap any angle in radians into [-pi, pi)."""
     return (a + math.pi) % (2.0 * math.pi) - math.pi
 
 
 def clamp(v, lo, hi):
+    """Clamp scalar `v` between `lo` and `hi`."""
     return lo if v < lo else hi if v > hi else v
 
 
 def smooth_series(vals, half_window, closed=True, passes=1):
+    """Box-filter `vals` with window `2*half_window + 1`, wrapping around on closed loops."""
     n = len(vals)
     out = list(vals)
     for _ in range(passes):
@@ -81,6 +84,7 @@ def speed_profile(kappa, bank, ds, model, mu, brake_scale=1.0, accel_scale=1.0, 
     ds_l = list(ds) if isinstance(ds, (list, tuple)) else [ds] * n
     force, cd, m = model["drive_force"], model["drag_coeff"], model["mass"]
 
+    # Step 1: steady-state cornering speed at each sample (balanced against banking + downforce).
     v = [vcap] * n
     for i in range(n):
         ka = abs(kappa[i])
@@ -93,10 +97,12 @@ def speed_profile(kappa, bank, ds, model, mu, brake_scale=1.0, accel_scale=1.0, 
             v[i] = min(vcap, math.sqrt(num / den))
 
     def avail(vi, i):
+        """Remaining longitudinal acceleration budget (m/s^2) after lateral load on the friction circle."""
         grip = mu_u * (g + k * vi * vi)
         al = vi * vi * abs(kappa[i])
         return math.sqrt(max(0.0, grip * grip - al * al))
 
+    # Step 2: two forward (acceleration) + backward (braking) passes around the closed loop.
     for _ in range(2):
         for j in range(2 * n):
             i, nx = j % n, (j + 1) % n
@@ -116,16 +122,20 @@ def speed_profile(kappa, bank, ds, model, mu, brake_scale=1.0, accel_scale=1.0, 
 
 
 class PID:
+    """Discrete PID controller with anti-windup integral clamp and low-pass filtered derivative."""
+
     def __init__(self, kp, ki, kd, imax=3.0, dfilt=0.3):
         self.kp, self.ki, self.kd, self.imax, self.dfilt = kp, ki, kd, imax, dfilt
         self.reset()
 
     def reset(self):
+        """Zero out integral and derivative history on race reset or recovery exit."""
         self.i = 0.0
         self.prev = None
         self.d = 0.0
 
     def step(self, err, dt):
+        """Advance one control tick and return the raw longitudinal acceleration command."""
         self.i = clamp(self.i + err * dt, -self.imax, self.imax)
         if self.prev is not None and dt > 0:
             raw = (err - self.prev) / dt
@@ -135,6 +145,8 @@ class PID:
 
 
 class Track:
+    """In-memory map of the Roval loaded from `worlds/track_waypoints.json`."""
+
     def __init__(self, data):
         cl, rl = data["centerline"], data["racing_line"]
         self.data = data
@@ -157,6 +169,7 @@ class Track:
 
     @classmethod
     def load(cls, path=None):
+        """Load the default `worlds/track_waypoints.json` (or a custom path)."""
         if path is None:
             here = os.path.dirname(os.path.abspath(__file__))
             path = os.path.join(here, "..", "..", "worlds", "track_waypoints.json")
@@ -164,6 +177,7 @@ class Track:
             return cls(json.load(fh))
 
     def nearest(self, x, y, hint=None, back=30, fwd=90, centre=False):
+        """Find the closest waypoint index, scanning locally around `hint` first and falling back globally if > 60 m away."""
         xs, ys = (self.cl_x, self.cl_y) if centre else (self.rl_x, self.rl_y)
         n = self.n
         rng = range(n) if hint is None else range(hint - back, hint + fwd)
@@ -178,6 +192,7 @@ class Track:
         return bi
 
     def ahead(self, idx, dist):
+        """Return the wrapped waypoint index `dist` metres forward from `idx`."""
         return (idx + int(round(dist / self.ds))) % self.n
 
     def progress(self, x, y, idx):
@@ -213,10 +228,12 @@ class LidarProcessor:
         self.fov, self.n, self.max_range, self.sx = fov, resolution, max_range, sensor_x
 
     def bearing(self, i):
+        """Angle (rad) of LiDAR ray `i` in the car frame (positive = left)."""
         f = i / max(1, self.n - 1)
         return (self.fov / 2 - f * self.fov) if self.LIDAR_INDEX0_IS_LEFT else (-self.fov / 2 + f * self.fov)
 
     def detections(self, ranges, pose, track, idx):
+        """Project valid range hits into world coordinates, drop off-track wall hits, and cluster adjacent rays."""
         x, y, yaw = pose
         cy, sy = math.cos(yaw), math.sin(yaw)
         hits = []
@@ -250,6 +267,7 @@ class ObstacleLogic:
         self.reset()
 
     def reset(self):
+        """Clear closing-rate estimator, pass hold timer, and cached speed limit."""
         self.prev_r = None
         self.closing = 0.0
         self.hold = 0.0
@@ -261,8 +279,10 @@ class ObstacleLogic:
 
     def update(self, dt, dets, speed, hw, rl_lat, straight, slip_active, allow_pass=True,
                track=None, idx=0, offset=0.0):
+        """Pick an evasion/passing lane and a safe follow speed from LiDAR clusters `dets`."""
         out = {"lat": None, "v_limit": None, "ahead_r": None, "active": False, "boost": False}
         ahead = None
+        # Find the closest obstacle sitting inside our current path corridor.
         for d in dets:
             if track is not None:       # path-aware corridor: works around corners, not just straight ahead
                 n = track.n
@@ -329,6 +349,7 @@ class ObstacleLogic:
         return out
 
     def _choose(self, ahead, dets, hw):
+        """Pick left or right passing offset only if both beside (0-14 m) and beyond (14-30 m) are clear."""
         lat_c = ahead["lat"]
         gap = self.side_gap + (0.4 * self.jitter)
         lim = hw - 1.6
@@ -347,6 +368,7 @@ class ObstacleLogic:
 
 
 class PathPlanner:
+    """Combines speed profiles, LiDAR obstacle logic, and steering laws into one per-tick command."""
     DEFAULTS = {
         "steer": "stanley", "k_stanley": 2.6, "ks": 4.0, "ld_gain": 0.45, "ld_min": 7.0, "ld_max": 48.0,
         "speed_factor": 1.0, "brake_scale": 1.0, "accel_scale": 1.0, "wide": 0.0,
@@ -365,11 +387,13 @@ class PathPlanner:
         self.last = {}
 
     def reset(self):
+        """Reset waypoint hint, lateral offset, and obstacle state."""
         self.idx = None
         self.offset = 0.0
         self.obst.reset()
 
     def profile(self, grip_scale, brake_scale=None):
+        """Return a cached speed profile, quantizing `grip_scale` to 2.5% bands to avoid per-tick rebuilds."""
         bs = self.p["brake_scale"] if brake_scale is None else brake_scale
         gs = round(grip_scale / 0.025) * 0.025
         key = (round(gs, 3), round(bs, 3))
@@ -382,6 +406,7 @@ class PathPlanner:
         return self._profiles[key]
 
     def steer_pure_pursuit(self, x, y, yaw, v, idx, offset):
+        """Pure Pursuit steering from the rear axle toward a speed-scaled lookahead point."""
         t, L = self.t, self.L
         rx, ry = x - 0.5 * L * math.cos(yaw), y - 0.5 * L * math.sin(yaw)
         ld = clamp(self.p["ld_min"] + self.p["ld_gain"] * v, self.p["ld_min"], self.p["ld_max"])
@@ -392,6 +417,7 @@ class PathPlanner:
         return math.atan2(2.0 * L * math.sin(alpha), max(ld, 1.0))
 
     def steer_stanley(self, x, y, yaw, v, idx, offset):
+        """Stanley front-axle steering with curvature feed-forward blended 0.25 s ahead."""
         t, L = self.t, self.L
         fx, fy = x + 0.5 * L * math.cos(yaw), y + 0.5 * L * math.sin(yaw)
         fi = t.nearest(fx, fy, hint=idx, back=10, fwd=30)
@@ -405,6 +431,7 @@ class PathPlanner:
 
     def plan(self, x, y, yaw, v, dt, dets=None, grip_scale=1.0, yellow=False, slip_active=False,
              ahead_gap=None, ahead_speed=None, speed_cap=None, brake_scale=None, side_push=0.0):
+        """Compute steering, target speed, feed-forward decel, and boost/obstacle flags for this tick."""
         t = self.t
         self.idx = t.nearest(x, y, self.idx)
         idx = self.idx

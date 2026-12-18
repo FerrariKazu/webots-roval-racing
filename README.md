@@ -70,16 +70,17 @@ closest battle, pans with a spring-damped look-at and zooms (field of view) with
 
 | # | Controller arg | Personality | Behaviour |
 |---|---|---|---|
-| 1 | `hero` | **Hero Car** (red/white) | Manual + AI-assist hybrid; `P` hands control to the autopilot (apex-purist style) |
-| 2 | `apex_pro` | **The Apex Purist** (silver/teal) | Follows the geometric racing line (Stanley steering), PID braking with slew-limited pedal, friction-circle throttle on corner exit |
-| 3 | `nascar_drafter` | **The Aggressive Drafter** (blue/yellow) | Uses LiDAR to tuck into the wake of the car ahead, then lunges on a straight with boost once slipstream is active |
-| 4 | `late_braker` | **The Late Braker** (papaya) | Plans with 1/0.85 braking capability (brakes ~15 % later), takes wide defensive/offensive lines, dives in corners |
-| 5 | `chaotic_rookie` | **The Chaotic Rookie** (neon green) | Filtered steering noise, ABS off, ~55 % of laps brakes far too late into the infield hairpin (lock-ups/slides), twitchy dodging |
+| 1 | `hero` | **Hero Car** (red/white) | Manual + AI-assist hybrid; `P` hands control to the autopilot (clean apex line) |
+| 2 | `apex_pro` | **The Apex Purist** (silver/teal) | Follows the geometric racing line (Stanley steering), PID braking, friction-circle throttle |
+| 3 | `nascar_drafter` | **The Slipstream Specialist** (blue/yellow) | Tucks into the wake of the car ahead using LiDAR, then lunges on straights with boost |
+| 4 | `late_braker` | **The Defensive Racer** (papaya) | Brakes slightly later (`1.03x`), runs wider defensive/offensive lines (`0.4 m`) |
+| 5 | `chaotic_rookie` | **The Rookie** (neon green) | Runs at 95 % pace with subtle steering variation and occasional (`8 %`) late braking into the hairpin |
 
-Shared AI stack (`path_planner.py`): curvature + banking + downforce + friction-circle **speed profile** (forward/backward
-passes), **Stanley** or **Pure Pursuit** steering, 180-degree **LiDAR** clustering that ignores walls, path-aware obstacle
-corridor, overtaking side selection, kinematic follow-limit, hazard dodging, and a spotter for cars alongside (the LiDAR
-sits at the nose and cannot see them).
+All five drivers share the same core AI stack (`path_planner.py` + `race_driver.py`):
+* Curvature + banking + downforce + friction-circle **speed profile** (forward/backward passes) with **braking-distance lookahead** over the upcoming corners.
+* **Stanley** steering with curvature preview, **PID** longitudinal control, and **friction-circle** corner-exit throttle.
+* 180-degree **LiDAR** clustering (ignoring walls), `0.45 s` forward collision prediction, beside/beyond passing-trajectory checks, and a broadcast **spotter** for cars alongside or directly ahead.
+* 3-state crash & U-turn recovery (**RACE -> REVERSE -> ALIGN -> RACE**) that detects wall stalls and wrong-way spins and executes multi-point turns back onto the racing line.
 
 ## Physics model and tuning
 

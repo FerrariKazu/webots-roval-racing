@@ -29,6 +29,7 @@ RESULTS = []
 
 
 def check(name):
+    """Decorator that registers a validation check, captures pass/fail details, and records tracebacks."""
     def deco(fn):
         def run():
             try:
@@ -50,6 +51,7 @@ def strip_vrml(text):
 
 
 def vrml_files():
+    """Return the generated `.wbt` world and all `.proto` files to validate."""
     out = [os.path.join(ROOT, "worlds", "roval_raceway.wbt")]
     pdir = os.path.join(ROOT, "protos")
     out += [os.path.join(pdir, f) for f in sorted(os.listdir(pdir)) if f.endswith(".proto")]
@@ -57,6 +59,7 @@ def vrml_files():
 
 
 def load_track():
+    """Load `worlds/track_waypoints.json` for geometry and behavioural assertions."""
     with open(os.path.join(ROOT, "worlds", "track_waypoints.json")) as fh:
         return json.load(fh)
 

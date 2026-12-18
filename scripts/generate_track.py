@@ -30,6 +30,7 @@ MAX_TRACK_LAPS = 5
 
 # --------------------------------------------------------------------------- control points
 def build_control_points():
+    """Define the closed-loop control polygon `(x, y, width, bank_deg)` for the oval + infield Roval."""
     c = []
 
     def P(x, y, w=W_OVAL, b=0.0):
@@ -68,6 +69,7 @@ def build_control_points():
 
 
 def smoothstep(u):
+    """Cubic Hermite blend `3u^2 - 2u^3` used to transition road width and banking smoothly."""
     return u * u * (3.0 - 2.0 * u)
 
 
@@ -100,6 +102,7 @@ def catmull_dense(ctrl, step=0.5, alpha=0.5):
 
 
 def resample(dense, ds):
+    """Resample the dense polyline at uniform arc-length intervals `~ds` metres around the closed loop."""
     n = len(dense)
     cum = [0.0]
     for i in range(1, n + 1):
@@ -120,6 +123,7 @@ def resample(dense, ds):
 
 
 def headings_curvature(xs, ys, smooth=5):
+    """Compute tangent headings (rad) and smoothed signed curvature (1/m) around a closed loop."""
     n = len(xs)
     h = [math.atan2(ys[(i + 1) % n] - ys[i - 1], xs[(i + 1) % n] - xs[i - 1]) for i in range(n)]
     k = []
@@ -130,6 +134,7 @@ def headings_curvature(xs, ys, smooth=5):
 
 
 def relax_racing_line(cx, cy, nx, ny, w, iters=600, k=5, alpha=0.45, margin=2.2):
+    """Relax a minimum-curvature racing line inside the track corridor (`+- (width/2 - margin)`)."""
     n = len(cx)
     lim = [max(0.0, w[i] / 2.0 - margin) for i in range(n)]
     px, py = cx[:], cy[:]
@@ -147,11 +152,13 @@ def relax_racing_line(cx, cy, nx, ny, w, iters=600, k=5, alpha=0.45, margin=2.2)
 
 
 def nearest_index(xs, ys, x, y):
+    """Return the index of the closest `(xs[i], ys[i])` sample to `(x, y)`."""
     return min(range(len(xs)), key=lambda i: (xs[i] - x) ** 2 + (ys[i] - y) ** 2)
 
 
 # --------------------------------------------------------------------------- build the data
 def build_track():
+    """Generate the full Roval geometry, racing line, speed profile, sector gates, grid, and TV cameras."""
     ctrl = build_control_points()
     dense = catmull_dense(ctrl)
     samples, total, ds = resample(dense, DS)
@@ -244,14 +251,17 @@ def build_track():
 
 # --------------------------------------------------------------------------- world writer
 def f3(v):
+    """Format a float to 3 decimal places for compact VRML output."""
     return "%.3f" % v
 
 
 def pbr(rgb, rough=0.8, metal=0.0):
+    """Emit a Webots `PBRAppearance` node string."""
     return "PBRAppearance { baseColor %s %s %s roughness %s metalness %s }" % (f3(rgb[0]), f3(rgb[1]), f3(rgb[2]), rough, metal)
 
 
 def ifs(points, tris, crease=0.8, def_name=None):
+    """Emit a Webots `IndexedFaceSet` geometry string from vertex list `points` and flat `tris` indices."""
     pts = ",\n        ".join("%s %s %s" % (f3(p[0]), f3(p[1]), f3(p[2])) for p in points)
     idx = []
     for i in range(0, len(tris), 4):
@@ -263,24 +273,30 @@ def ifs(points, tris, crease=0.8, def_name=None):
 
 
 class Mesh:
+    """Simple triangle-soup builder for procedural VRML `IndexedFaceSet` meshes."""
+
     def __init__(self):
         self.p, self.t = [], []
 
     def add_pt(self, p):
+        """Append a 3D vertex and return its index."""
         self.p.append(p)
         return len(self.p) - 1
 
     def tri(self, a, b, c, both=False):
+        """Add triangle `(a, b, c)` (and its reversed winding if `both=True`)."""
         self.t += [a, b, c, -1]
         if both:
             self.t += [a, c, b, -1]
 
     def quad(self, a, b, c, d, both=False):
+        """Split quad `(a, b, c, d)` into two triangles."""
         self.tri(a, b, c, both)
         self.tri(a, c, d, both)
 
 
 def build_world(data):
+    """Emit the complete `roval_raceway.wbt` scene (road, walls, curbs, stands, cars, director)."""
     cl = data["centerline"]
     n = data["meta"]["samples"]
     cx, cy, w, nx, ny = cl["x"], cl["y"], cl["width"], cl["nx"], cl["ny"]

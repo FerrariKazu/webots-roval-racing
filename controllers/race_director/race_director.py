@@ -89,9 +89,11 @@ class Spring3:
         self.w, self.p, self.v = omega, None, [0.0, 0.0, 0.0]
 
     def snap(self, p):
+        """Teleport the spring position to `p` and zero velocity (used on camera switches)."""
         self.p, self.v = list(p), [0.0, 0.0, 0.0]
 
     def step(self, target, dt):
+        """Integrate one critically damped step toward `target`."""
         if self.p is None:
             self.snap(target)
         for i in range(3):
@@ -102,6 +104,7 @@ class Spring3:
 
 
 def fmt_time(t):
+    """Format seconds as M:SS.mmm, or '-:--.---' if None."""
     if t is None:
         return "-:--.---"
     return "%d:%06.3f" % (int(t // 60), t - 60 * int(t // 60))
@@ -109,6 +112,8 @@ def fmt_time(t):
 
 # ----------------------------------------------------------------------------- per-car record
 class CarRec:
+    """Live telemetry, lap/sector timing, and physics state for one car."""
+
     def __init__(self, n, node):
         self.n, self.node, self.name = n, node, CAR_NAMES.get(n, "CAR %d" % n)
         self.pos, self.vel, self.R = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1, 0, 0, 0, 1, 0, 0, 0, 1]
@@ -117,6 +122,7 @@ class CarRec:
         self.reset_timing()
 
     def reset_timing(self):
+        """Clear lap counters, sector splits, and personal bests on race reset."""
         self.prev_s = None
         self.laps_crossed = 0
         self.prog = 0.0
@@ -136,6 +142,8 @@ class CarRec:
 
 # ----------------------------------------------------------------------------- the director
 class RaceDirector:
+    """Supervisor controller managing race state, aero/slipstream forces, weather, hazards, and cameras."""
+
     def __init__(self, robot):
         self.robot = robot
         self.ts = int(robot.getBasicTimeStep())
@@ -176,6 +184,7 @@ class RaceDirector:
 
     # ------------------------------------------------------------------ input
     def _keys(self):
+        """Poll supervisor keyboard for rising-edge hotkeys (1-5, C, Y, Shift+W/T, O, B, R)."""
         cur, raw = set(), self.kb.getKey()
         while raw != -1:
             cur.add((raw & KEY_MASK, bool(raw & SHIFT_FLAG)))
@@ -204,6 +213,7 @@ class RaceDirector:
 
     # ------------------------------------------------------------------ weather / friction
     def _set_weather(self, wet, announce=True):
+        """Switch dry/wet road contact material (with live coulombFriction fallback) and update lighting."""
         self.wet = wet
         mat = "wet_asphalt" if wet else "dry_asphalt"
         mode = "software-only"
@@ -240,6 +250,7 @@ class RaceDirector:
 
     # ------------------------------------------------------------------ hazards
     def _surface_frame(self, idx, lat):
+        """Orthonormal (forward, left, up) surface basis at waypoint `idx`, tilted by track banking."""
         t = self.track
         b = t.bank_rad[idx]
         h = t.cl_h[idx]
@@ -248,6 +259,7 @@ class RaceDirector:
         return vnorm(f), vnorm(l), vnorm(vcross(f, l))
 
     def _spawn_hazard(self, kind):
+        """Import a `TrackHazard` (oil slick or foam-cone chicane) ahead of the race leader."""
         leader = self.order[0]
         if leader.idx is None:
             return
@@ -280,6 +292,7 @@ class RaceDirector:
             "OIL SLICK" if kind == "oil_slick" else "DEBRIS CHICANE", ahead, leader.n, leader.name))
 
     def _clear_hazards(self):
+        """Remove all spawned hazard nodes from the Webots scene tree."""
         for hz in self.hazards:
             if hz["node"] is not None:
                 try:
@@ -290,6 +303,7 @@ class RaceDirector:
 
     # ------------------------------------------------------------------ race flow
     def _reset_race(self):
+        """Teleport all cars to the starting grid, clear hazards/timers, and restart the 3-2-1-GO countdown."""
         now = self.robot.getTime()
         self._clear_hazards()
         for g, rec in zip(self.track.grid, self.cars.values()):
@@ -306,6 +320,7 @@ class RaceDirector:
         print("[RACE] RESET - cars teleported to the grid")
 
     def _update_phase(self, now):
+        """Advance countdown -> green -> finished state transitions."""
         if self.phase == "countdown":
             e = now - self.t_count0
             if e < 0:
@@ -322,6 +337,7 @@ class RaceDirector:
             self._print_results()
 
     def _print_results(self):
+        """Print the final classification table once all cars finish."""
         print("\n================ FINAL CLASSIFICATION ================")
         for pos, rec in enumerate(self.order, 1):
             print(" P%d  #%d %-12s  best %s  total %s" % (pos, rec.n, rec.name, fmt_time(rec.best_lap), fmt_time(rec.finish_time)))
@@ -329,6 +345,7 @@ class RaceDirector:
 
     # ------------------------------------------------------------------ per-car tracking
     def _update_cars(self, now):
+        """Read each car's world pose/velocity, detect surface type, and check sector/finish crossings."""
         t = self.track
         L = t.length
         racing = self.phase in ("green", "finished")
@@ -364,6 +381,7 @@ class RaceDirector:
                     rec.cp[k] = now
 
     def _surface(self, rec):
+        """Determine the surface under `rec` ('dry', 'wet', 'curb', 'grass', or 'oil')."""
         t = self.track
         hw = t.cl_w[rec.idx] / 2.0
         surf = "wet" if self.wet else "dry"
@@ -378,6 +396,7 @@ class RaceDirector:
         rec.surf = surf
 
     def _sector_done(self, rec, now, k):
+        """Record sector `k` (0..2) split and assign F1 colour flag ('P' purple, 'G' green, 'Y' yellow)."""
         tsec = now - rec.sector_start
         rec.sector_start = now
         rec.sectors[k] = tsec
@@ -394,6 +413,7 @@ class RaceDirector:
         rec.pb_sectors[k] = min(rec.pb_sectors[k], tsec)
 
     def _finish_line(self, rec, now):
+        """Validate all 3 sector gates were hit, log the lap time, and check for the 5-lap chequered flag."""
         if not rec.started:                                # first crossing: the flying lap begins
             rec.started, rec.lap_start, rec.sector_start, rec.next_gate = True, now, now, 1
             return
@@ -417,6 +437,7 @@ class RaceDirector:
             print("[FINISH] #%d %s takes the chequered flag (P%d)" % (rec.n, rec.name, len(self.finish_order)))
 
     def _rank(self):
+        """Sort standings by finish time or total progress and compute live gaps via 40 m checkpoints."""
         self.order = sorted(self.cars.values(),
                             key=lambda r: (0, r.finish_time) if r.finished else (1, -r.prog))
         leader = self.order[0]
@@ -436,6 +457,7 @@ class RaceDirector:
 
     # ------------------------------------------------------------------ physics: aero + slipstream
     def _aero(self, now):
+        """Apply downforce, aerodynamic drag (with DRS/boost reduction), and slipstream pull via addForce."""
         m = self.model
         rho = m["air_density"]
         slip_force = {}
@@ -473,6 +495,7 @@ class RaceDirector:
 
     # ------------------------------------------------------------------ cameras
     def _battle_target(self):
+        """Pick the midpoint of the closest < 2 s battle for the TV camera, or the leader otherwise."""
         best, pair = 1e9, None
         for k in range(1, len(self.order)):
             a, b = self.order[k - 1], self.order[k]
@@ -484,6 +507,7 @@ class RaceDirector:
         return list(self.order[0].pos), "leader #%d" % self.order[0].n
 
     def _camera(self, dt):
+        """Update the Webots Viewpoint according to Chase, Hood, Helicopter, or Trackside TV mode."""
         if self.vp is None:
             return
         car = self.cars[self.focus]
@@ -534,6 +558,7 @@ class RaceDirector:
 
     # ------------------------------------------------------------------ comms
     def _receive(self):
+        """Read car boost/mode heartbeats from channel 2."""
         while self.rx.getQueueLength() > 0:
             try:
                 msg = self.rx.getString()
@@ -549,6 +574,7 @@ class RaceDirector:
                 pass
 
     def _broadcast(self, now):
+        """Send the 20 Hz race-state JSON snapshot to all cars on channel 1."""
         cars = {}
         for rec in self.cars.values():
             cars[str(rec.n)] = {
@@ -569,6 +595,7 @@ class RaceDirector:
 
     # ------------------------------------------------------------------ main step
     def update(self):
+        """Advance one supervisor tick: input, telemetry, timing, aero/slipstream, camera, broadcast."""
         now = self.robot.getTime()
         self._keys()
         self._receive()
@@ -587,6 +614,7 @@ class RaceDirector:
 
 
 def main():
+    """Entry point called by Webots when launching the `race_director` supervisor."""
     from controller import Supervisor
     sup = Supervisor()
     director = RaceDirector(sup)
