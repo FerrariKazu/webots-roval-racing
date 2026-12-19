@@ -13,6 +13,16 @@ import math
 import os
 import random
 import sys
+import json
+
+try:
+    from architectures import build_architecture  # noqa: E402
+except ImportError:
+    build_architecture = None
+
+USE_ARCH_ACTUATORS = False  # set True to let architectures.py replace AI pedal/steer outputs
+if build_architecture:
+    USE_ARCH_ACTUATORS = True
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from path_planner import (Track, PathPlanner, LidarProcessor, PID, VEHICLE_MODEL,  # noqa: E402
@@ -247,7 +257,10 @@ class RaceDriver:
         self.model.update(self.track.model)
         # Seed a deterministic per-car RNG for rookie mistakes and steering noise.
         self.rng = random.Random(1000 + self.number)
-
+        self.arch = build_architecture(self.pname, car_id=self.number) if build_architecture else None
+        self.arch_name = self.arch.name if self.arch else self.pname
+        self.arch_replan_ms = 0.0
+        self._last_spotter_push = 0.0
         # devices
         self.gps = robot.getDevice("gps"); self.gps.enable(self.ts)  # 3D position and velocity vector
         self.imu = robot.getDevice("imu"); self.imu.enable(self.ts)  # roll/pitch/yaw orientation
@@ -335,6 +348,7 @@ class RaceDriver:
         self.mode = "MANUAL+ASSIST" if self.is_hero else "AI"
         # Log startup identity and personality to the Webots console.
         print("[%s] #%d %s ready (%s)" % (robot.getName(), self.number, self.name, self.pers["label"]))
+        print("[ARCH] #%d %s -> %s" % (self.number, self.pname, self.arch_name))
         # Print keyboard controls if this is the hero car.
         if self.is_hero:
             print("[HERO] W/Up throttle | S/Down brake | A,D/Left,Right steer | SPACE boost/DRS | P autopilot toggle")
@@ -406,6 +420,11 @@ class RaceDriver:
     def _reset(self):
         """Reset planner, PID, boost, tyre wear, and recovery state on director epoch change."""
         # Reset path planner state and cached index.
+        if self.arch is not None:
+            self.arch.reset()
+        self.arch_replan_ms = 0.0
+        # self._last_spotter_push = 0.0
+
         self.planner.reset()
         # Clear PID integral and derivative history.
         self.pid.reset()
@@ -568,6 +587,7 @@ class RaceDriver:
         # Store forward speed cap for _plan().
         self._spotter_vcap = v_cap
         # Return lateral avoidance push to the planner.
+        self._last_spotter_push = push
         return push
 
     def _plan(self, yellow, ahead_info):
@@ -593,6 +613,25 @@ class RaceDriver:
         # Run path planner and return target speed, steering, and obstacle info.
         return self.planner.plan(self.pos[0], self.pos[1], self.yaw, self.speed, self.dt,
                                  self.dets, **kw)
+
+    def _arch_state(self, plan, yellow):
+        ob = plan.get("obstacle") or {}
+        ahead_r = ob.get("ahead_r")
+        front_dist = float(ahead_r) if ahead_r is not None else 999.0
+        idx = plan.get("idx", 0)
+        lat = float(plan.get("lat", 0.0))
+        hw = float(plan.get("hw", 8.0))
+        rl_h = self.track.rl_h[idx] if 0 <= idx < self.track.n else self.yaw
+        return {
+            "speed": self.speed,
+            "front_obstacle_dist": front_dist,
+            "left_lane_clear": not bool(ob.get("left_blocked", False)),
+            "spotter_clear": abs(self._last_spotter_push) < 0.4 and self._spotter_vcap is None,
+            "wall_dist": max(0.0, hw - abs(lat)),
+            "lane_error": clamp(-lat / max(hw * 0.5, 1.0), -2.0, 2.0),
+            "heading_error": wrap_angle(rl_h - self.yaw),
+            "yellow_flag": bool(yellow),
+        }
 
     def _ahead_info(self):
         """Return `(gap_m, speed_mps)` to the car immediately ahead for yellow-flag spacing."""
@@ -648,6 +687,7 @@ class RaceDriver:
             plan = self._plan(False, None)  # keep planner index/preview warm
             thr, brk, steer = 0.0, 1.0, 0.0  # full brake, zero throttle, straight wheels
             boost_on = False  # no boost during countdown
+            self.arch_replan_ms = 0.0
         else:
             # Race is live: release grid hold and run path planner.
             self.hold = False
@@ -655,7 +695,18 @@ class RaceDriver:
             # Branch between manual+assist (hero) and AI autopilot.
             if self.is_hero and not self.autopilot:
                 thr, brk, steer, boost_want = self._manual(plan, yellow, keys)  # manual pedals/steer + assists
+                self.arch_replan_ms = 0.0
             else:
+                arch_cmd = None
+                if self.arch is not None:
+                    arch_cmd = self.arch.plan(self._arch_state(plan, yellow), self.dt)
+                    self.arch_replan_ms = float(arch_cmd.replan_ms)
+
+                if USE_ARCH_ACTUATORS and arch_cmd is not None:
+                    thr, brk, steer = arch_cmd.throttle, arch_cmd.brake, arch_cmd.steer * 0.5
+                    boost_want = False
+                else:
+                    v_t = plan["v_target"]
                 # Start from planner's target speed and no boost request.
                 v_t = plan["v_target"]
                 boost_want = False  # boost request flag for this step
@@ -778,8 +829,14 @@ class RaceDriver:
         if t - self.t_last_tx >= 0.1:
             self.t_last_tx = t  # update last-sent timestamp
             import json  # local import for status serialization
-            self.tx.send(json.dumps({"n": self.number, "boost": bool(boost_on), "mode": self.mode,
-                                     "abs": self.drive.abs_active}).encode("utf-8"))  # send car status to director
+            self.tx.send(json.dumps({
+                "n": self.number,
+                "boost": bool(boost_on),
+                "mode": self.mode,
+                "abs": self.drive.abs_active,
+                "arch": self.arch_name,
+                "replan_ms": round(self.arch_replan_ms, 4),
+            }).encode("utf-8"))  # send car status to director
         if self.step_n % 8 == 0 and self.race.get("focus", 1) == self.number:
             self.hud.render(self._telemetry(boost_on), self.race)  # redraw HUD when this car is focused
 
